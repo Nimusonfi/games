@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Cat Runner — Catch the Birds!</title>
+  <style>
+    :root{--bg:#8ecae6;--ground:#219ebc;--ui:#023047}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, sans-serif;}
+    #gameWrap{display:flex;align-items:center;justify-content:center;height:100vh;background:linear-gradient(180deg,var(--bg) 0%, #bde0fe 60%);}    
+    canvas{border-radius:12px;box-shadow:0 8px 24px rgba(2,48,71,0.18);background:transparent}
+    .ui{position:absolute;top:18px;left:50%;transform:translateX(-50%);color:var(--ui);font-weight:600;text-align:center}
+    .ui .row{display:flex;gap:12px;align-items:center;justify-content:center}
+    .btn{background:#ffb703;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;font-weight:700}
+    .hint{font-size:13px;color:#073b4c;margin-top:6px}
+    #overlay{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(255,255,255,0.92);padding:18px;border-radius:12px;display:none;min-width:260px;text-align:center;box-shadow:0 10px 30px rgba(2,48,71,0.15)}
+    #overlay h2{margin:0 0 8px 0}
+    #credits{position:fixed;right:14px;bottom:12px;color:#023047;font-size:12px}
+  </style>
+</head>
+<body>
+  <div id="gameWrap">
+    <div style="position:relative;">
+      <div class="ui">
+        <div class="row"><div>Score: <span id="score">0</span></div><div>Lives: <span id="lives">3</span></div></div>
+        <div class="hint">Press <strong>Space</strong> or tap to jump • Avoid dogs • Catch birds</div>
+      </div>
+
+      <canvas id="game" width="900" height="320"></canvas>
+      <div id="overlay">
+        <h2 id="title">Cat Runner</h2>
+        <p id="msg">Catch birds and avoid dogs. You have 3 lives.</p>
+        <button id="startBtn" class="btn">Start Game</button>
+      </div>
+    </div>
+  </div>
+  <div id="credits">Simple browser game · Controls: Space / Tap to jump</div>
+
+  <script>
+  // ---- Simple runner game: cat collects birds, dogs cost lives (3) ----
+  (()=>{
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    // UI elements
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('startBtn');
+    const title = document.getElementById('title');
+    const msg = document.getElementById('msg');
+
+    // Game state
+    let score = 0;
+    let lives = 3;
+    let running = false;
+    let gameOver = false;
+
+    // Timing
+    let lastTime = 0;
+    let spawnTimer = 0;
+    let spawnInterval = 1200; // ms
+
+    // Ground
+    const groundY = H - 56;
+
+    // Cat (player)
+    const cat = {
+      x: 110, w: 56, h: 46,
+      y: groundY - 46,
+      vy: 0,
+      gravity: 1600,
+      jumpStrength: -676,
+      onGround: true,
+      frame:0
+    };
+
+    // Entities
+    const birds = []; // collectible
+    const dogs = [];  // hazard
+
+    // Helpers
+    function rand(min,max){return Math.random()*(max-min)+min}
+
+    // Simple collision box check
+    function collides(a,b){
+      return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    // Spawn functions
+    function spawnBird(){
+      const size = 28;
+      birds.push({x: W + 30, y: rand(groundY - 180, groundY - 60), w: size, h: size, vx: -220 - rand(0,60)});
+    }
+    function spawnDog(){
+      const h = 48, w = 64;
+      dogs.push({x: W + 30, y: groundY - h, w, h, vx: -260 - rand(0,80)});
+    }
+
+    // Input: space or tap
+    function jump(){
+      if(gameOver) return;
+      if(cat.onGround){cat.vy = cat.jumpStrength; cat.onGround = false}
+    }
+    window.addEventListener('keydown', e=>{ if(e.code==='Space'){ e.preventDefault(); jump(); } });
+    canvas.addEventListener('touchstart', e=>{ e.preventDefault(); jump(); }, {passive:false});
+    canvas.addEventListener('mousedown', ()=> jump());
+
+    // Start / restart
+    function startGame(){
+      score = 0; lives = 3; running = true; gameOver=false;
+      birds.length = 0; dogs.length = 0;
+      spawnInterval = 1200;
+      cat.y = groundY - cat.h; cat.vy = 0; cat.onGround = true;
+      lastTime = performance.now();
+      overlay.style.display = 'none';
+      updateUI();
+      requestAnimationFrame(loop);
+    }
+    startBtn.addEventListener('click', startGame);
+
+    // Show overlay
+    function showOverlay(titleText, messageText, btnText){
+      title.textContent = titleText;
+      msg.textContent = messageText;
+      startBtn.textContent = btnText || 'Start Game';
+      overlay.style.display = 'block';
+    }
+
+    // UI update
+    function updateUI(){ scoreEl.textContent = score; livesEl.textContent = lives; }
+
+    // Game loop
+    function loop(ts){
+      const dt = Math.min(40, ts - lastTime); // ms, clamp
+      lastTime = ts;
+      if(!running) return;
+
+      // increase difficulty slowly
+      spawnInterval = Math.max(600, spawnInterval - dt*0.002);
+
+      // spawn logic
+      spawnTimer += dt;
+      if(spawnTimer > spawnInterval){
+        spawnTimer = 0;
+        // randomly choose spawn type
+        if(Math.random() < 0.55) spawnBird(); else spawnDog();
+      }
+
+      // physics
+      const s = dt/1000;
+      cat.vy += cat.gravity * s;
+      cat.y += cat.vy * s;
+      if(cat.y >= groundY - cat.h){ cat.y = groundY - cat.h; cat.vy = 0; cat.onGround = true; }
+
+      // move entities
+      for(let i=birds.length-1;i>=0;i--){
+        const b = birds[i]; b.x += b.vx * s;
+        // collision with cat
+        if(collides(cat, b)){
+          score += 1; birds.splice(i,1); updateUI();
+          continue;
+        }
+        if(b.x + b.w < -20) birds.splice(i,1);
+      }
+      for(let i=dogs.length-1;i>=0;i--){
+        const d = dogs[i]; d.x += d.vx * s;
+        if(collides(cat,d)){
+          dogs.splice(i,1);
+          lives -= 1; updateUI();
+          // small hit effect
+          flashScreen();
+          if(lives <= 0){
+            endGame();
+            return;
+          }
+          continue;
+        }
+        if(d.x + d.w < -40) dogs.splice(i,1);
+      }
+
+      // draw
+      draw();
+
+      requestAnimationFrame(loop);
+    }
+
+    function endGame(){
+      running = false; gameOver = true;
+      showOverlay('Game Over', `Score: ${score}. Tap to play again.`, 'Play Again');
+    }
+
+    // Simple flash effect
+    let flashTimer=0;
+    function flashScreen(){ flashTimer = 12; }
+
+    // Drawing
+    function draw(){
+      ctx.clearRect(0,0,W,H);
+
+      // sky (already provided by background) - draw sun
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath(); ctx.arc(W - 80, 60, 28,0,Math.PI*2); ctx.fill();
+
+      // ground
+      ctx.fillStyle = '#219ebc';
+      ctx.fillRect(0, groundY, W, H-groundY);
+
+      // parallax simple hills
+      ctx.fillStyle = 'rgba(2,48,71,0.06)';
+      ctx.beginPath(); ctx.ellipse(200, groundY-10, 220, 40, 0, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(520, groundY-18, 300, 60, 0, 0, Math.PI*2); ctx.fill();
+
+      // draw cat (simple sprite)
+      drawCat(cat.x, cat.y, cat.w, cat.h);
+
+      // draw birds
+      for(const b of birds) drawBird(b.x, b.y, b.w, b.h);
+      // draw dogs
+      for(const d of dogs) drawDog(d.x, d.y, d.w, d.h);
+
+      // HUD small
+      if(flashTimer>0){
+        flashTimer--; ctx.fillStyle = 'rgba(255,0,0,0.12)'; ctx.fillRect(0,0,W,H);
+      }
+    }
+
+    function drawCat(x,y,w,h){
+      // body
+      ctx.save();
+      ctx.translate(x,y);
+      ctx.fillStyle = '#ffb4a2';
+      ctx.fillRect(0,8,w, h-8);
+      // head
+      ctx.fillStyle = '#ff9b71';
+      ctx.beginPath(); ctx.ellipse(10,6,14,12,0,0,Math.PI*2); ctx.fill();
+      // ear
+      ctx.fillStyle = '#ff8a65'; ctx.beginPath(); ctx.moveTo(2,-2); ctx.lineTo(8,2); ctx.lineTo(0,8); ctx.fill();
+      // tail
+      ctx.fillStyle = '#ff9b71'; ctx.fillRect(w-8, 14, 18, 8);
+      // eye
+      ctx.fillStyle = '#032b43'; ctx.fillRect(6,2,4,4);
+      // smile
+      ctx.strokeStyle = '#032b43'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(12,10); ctx.quadraticCurveTo(16,14,22,10); ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBird(x,y,w,h){
+      ctx.save(); ctx.translate(x,y);
+      // wing
+      ctx.beginPath(); ctx.moveTo(0,h/2); ctx.quadraticCurveTo(w/2, -h/2, w, h/2); ctx.fillStyle = '#ffd166'; ctx.fill();
+      // body
+      ctx.fillStyle = '#ffe8a1'; ctx.beginPath(); ctx.ellipse(w/2, h/2, w/2.3, h/2.4, 0,0,Math.PI*2); ctx.fill();
+      // beak
+      ctx.fillStyle = '#fb8500'; ctx.beginPath(); ctx.moveTo(w-2,h/2); ctx.lineTo(w+6,h/2-4); ctx.lineTo(w+6,h/2+4); ctx.fill();
+      ctx.restore();
+    }
+
+    function drawDog(x,y,w,h){
+      ctx.save(); ctx.translate(x,y);
+      ctx.fillStyle = '#6b705c'; ctx.fillRect(0,8,w,h-8); // body
+      ctx.fillStyle = '#594f46'; ctx.beginPath(); ctx.ellipse(12,6,12,10,0,0,Math.PI*2); ctx.fill(); // head
+      ctx.fillStyle = '#222'; ctx.fillRect(8,4,4,4); // eye
+      ctx.restore();
+    }
+
+    // initial overlay
+    showOverlay('Cat Runner','Catch birds, avoid dogs. You have 3 lives. Press Start to play.');
+
+    // Allow starting by pressing space when overlay visible
+    window.addEventListener('keydown', e=>{
+      if((e.code==='Space' || e.code==='Enter') && overlay.style.display==='block'){
+        startGame();
+      }
+    });
+
+  })();
+  </script>
+</body>
+</html>
